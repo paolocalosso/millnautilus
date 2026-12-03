@@ -121,8 +121,9 @@ paned > separator.wide {
   border-radius: 2px;
 }
 
-/* anteprima delle immagini con gli angoli arrotondati */
-.preview-picture { border-radius: 20px; }
+/* anteprima delle immagini: stessi angoli dei riquadri informativi sotto
+   (list.boxed-list del tema, 14px) */
+.preview-picture { border-radius: 14px; }
 
 /* path bar */
 .path-bar-segment { padding: 2px 8px; min-height: 26px; }
