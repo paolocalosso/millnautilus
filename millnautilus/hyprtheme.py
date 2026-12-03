@@ -29,6 +29,8 @@ CLASS_PREFIX = "mn-mon-"
 BORDER_WIDTH = 2       # px
 BORDER_ALPHA = 0.9
 SLIDE_PX = 24          # distanza dello "slide", in px
+# MILLNAUTILUS_DEBUG=1: stampa monitor e colore scelti
+DEBUG = bool(os.environ.get("MILLNAUTILUS_DEBUG"))
 
 
 def _schema_dirs(uuid):
@@ -88,9 +90,11 @@ class HyprTheme:
     def __init__(self):
         self.display = Gdk.Display.get_default()
         self.provider = Gtk.CssProvider()
+        # sopra anche al gtk.css dell'utente (~/.config/gtk-4.0, priorità
+        # USER), dove il tema mette "popover > contents { border: none }"
         Gtk.StyleContext.add_provider_for_display(
             self.display, self.provider,
-            Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION + 1)
+            Gtk.STYLE_PROVIDER_PRIORITY_USER + 1)
         self.windows = set()
         self.colors = {}
         self.paper = _open_settings(*PAPER)
@@ -184,6 +188,11 @@ class HyprTheme:
             index = monitors.index(monitor)
         except ValueError:
             return
+        if DEBUG:
+            g = monitor.get_geometry()
+            print(f"millnautilus/hyprtheme: monitor {index} "
+                  f"{g.width}x{g.height}@{g.x},{g.y} -> "
+                  f"{_color_for(self.colors, monitor, monitors)}")
         for name in window.get_css_classes():
             if name.startswith(CLASS_PREFIX):
                 window.remove_css_class(name)
