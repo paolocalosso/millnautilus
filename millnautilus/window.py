@@ -12,7 +12,7 @@ gi.require_version("Adw", "1")
 from gi.repository import (Adw, Gdk, Gio, GLib, GObject,  # noqa: E402
                            Gtk, Pango)
 
-from . import clipboard, fileops, jobs, placestore, tags  # noqa: E402
+from . import clipboard, fileops, hyprtheme, jobs, placestore, tags  # noqa: E402
 from .computer import ComputerView  # noqa: E402
 from .dualpane import DualPaneView  # noqa: E402
 from .miller import MillerView  # noqa: E402
@@ -284,6 +284,8 @@ class MainWindow(Adw.ApplicationWindow):
                          default_width=state.get("width", 1200),
                          default_height=state.get("height", 720))
         self._load_css()
+        # bordo dallo sfondo (Hypr Paper) e apertura come Hypr Motion
+        hyprtheme.attach(self)
 
         # gli appunti stanno negli attributi di classe: sono condivisi da
         # tutte le finestre (vedi anche _set_clipboard / _read_clipboard)
