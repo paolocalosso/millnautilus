@@ -173,13 +173,33 @@ class HyprTheme:
             self._watch_surface(window)
 
     def _watch_surface(self, window):
+        # Su Wayland la finestra sa su quali monitor sta solo da questi due
+        # segnali; get_monitor_at_surface() dà il primo dell'elenco, che dopo
+        # uno spostamento può essere ancora quello di prima. Si tiene quindi
+        # l'elenco dei monitor in cui la finestra è entrata e non è uscita, e
+        # vale l'ultimo in cui è entrata.
         surface = window.get_surface()
         if surface is None:
             return
-        surface.connect("enter-monitor",
-                        lambda s, m: self._set_monitor(window, m))
+        window._mn_monitors = []
+
+        def entered(_s, mon):
+            if mon in window._mn_monitors:
+                window._mn_monitors.remove(mon)
+            window._mn_monitors.append(mon)
+            self._set_monitor(window, mon)
+
+        def left(_s, mon):
+            if mon in window._mn_monitors:
+                window._mn_monitors.remove(mon)
+            if window._mn_monitors:
+                self._set_monitor(window, window._mn_monitors[-1])
+
+        surface.connect("enter-monitor", entered)
+        surface.connect("leave-monitor", left)
         mon = self.display.get_monitor_at_surface(surface)
         if mon:
+            window._mn_monitors.append(mon)
             self._set_monitor(window, mon)
 
     def _set_monitor(self, window, monitor):
@@ -200,9 +220,14 @@ class HyprTheme:
 
     def _monitors_changed(self):
         self._reload()
+        current = _monitors(self.display)
         for window in list(self.windows):
+            tracked = [m for m in getattr(window, "_mn_monitors", [])
+                       if m in current]
+            window._mn_monitors = tracked
             surface = window.get_surface()
-            mon = surface and self.display.get_monitor_at_surface(surface)
+            mon = tracked[-1] if tracked else (
+                surface and self.display.get_monitor_at_surface(surface))
             if mon:
                 self._set_monitor(window, mon)
 
