@@ -1,7 +1,7 @@
 """Menù contestuali in tema con hypr-gnome.
 
-- Bordo: il colore d'accento dello sfondo del monitor su cui sta la
-  finestra, preso da Hypr Paper (chiave "monitor-colors", JSON
+- Bordo (e barre di occupazione dei dispositivi): il colore d'accento
+  dello sfondo del monitor su cui sta la finestra, preso da Hypr Paper (chiave "monitor-colors", JSON
   {"<w>x<h>@<x>,<y>": [r, g, b], "idx:<i>": [r, g, b]}, monitor numerati da
   sinistra a destra). Cambia quando cambia lo sfondo o quando la finestra
   passa a un altro monitor.
@@ -136,6 +136,11 @@ class HyprTheme:
                     f".{CLASS_PREFIX}{i} popover.menu > contents "
                     f"{{ border: {BORDER_WIDTH}px solid "
                     f"rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {BORDER_ALPHA}); }}")
+                # barre di occupazione dei dispositivi nella sidebar
+                out.append(
+                    f".{CLASS_PREFIX}{i} .usage-bar progress "
+                    f"{{ background-color: rgb({rgb[0]}, {rgb[1]}, {rgb[2]}); "
+                    f"background-image: none; }}")
         return "\n".join(out) + "\n"
 
     def _animation_css(self):
