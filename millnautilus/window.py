@@ -121,6 +121,9 @@ paned > separator.wide {
   border-radius: 2px;
 }
 
+/* anteprima delle immagini con gli angoli arrotondati */
+.preview-picture { border-radius: 20px; }
+
 /* path bar */
 .path-bar-segment { padding: 2px 8px; min-height: 26px; }
 .path-bar-current label { font-weight: bold; }

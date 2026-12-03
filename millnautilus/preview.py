@@ -122,8 +122,15 @@ class PreviewPanel(Gtk.Box):
                       margin_top=12, margin_bottom=12,
                       margin_start=12, margin_end=12)
         box.set_size_request(-1, 160)
+        # centrata e non stirata: il widget ha la stessa forma dell'immagine,
+        # così gli angoli arrotondati (CSS .preview-picture) tagliano
+        # l'immagine e non lo spazio vuoto intorno
         self.preview_picture = Gtk.Picture(can_shrink=True, vexpand=True,
-                                           content_fit=Gtk.ContentFit.CONTAIN)
+                                           content_fit=Gtk.ContentFit.CONTAIN,
+                                           halign=Gtk.Align.CENTER,
+                                           valign=Gtk.Align.CENTER)
+        self.preview_picture.add_css_class("preview-picture")
+        self.preview_picture.set_overflow(Gtk.Overflow.HIDDEN)
         self.preview_icon = Gtk.Image(pixel_size=128, vexpand=True,
                                       valign=Gtk.Align.CENTER)
         self.preview_text = Gtk.TextView(editable=False, monospace=True,
