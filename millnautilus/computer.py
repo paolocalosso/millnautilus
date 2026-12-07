@@ -146,6 +146,8 @@ class ComputerView(Gtk.ScrolledWindow):
 
         bar = Gtk.ProgressBar(visible=False)
         bar.add_css_class("osd")  # barra sottile
+        # come le barre della sidebar: colore dallo sfondo (hyprtheme)
+        bar.add_css_class("usage-bar")
         text_box.append(bar)
         content.append(text_box)
 
