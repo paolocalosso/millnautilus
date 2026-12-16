@@ -12,7 +12,8 @@ gi.require_version("Adw", "1")
 from gi.repository import (Adw, Gdk, Gio, GLib, GObject,  # noqa: E402
                            Gtk, Pango)
 
-from . import clipboard, fileops, hyprtheme, jobs, placestore, tags  # noqa: E402
+from . import (clipboard, fileops, hyprtheme, jobs,  # noqa: E402
+               placestore, rclone, tags)
 from .computer import ComputerView  # noqa: E402
 from .dualpane import DualPaneView  # noqa: E402
 from .miller import MillerView  # noqa: E402
@@ -1283,6 +1284,22 @@ class MainWindow(Adw.ApplicationWindow):
         what = (files[0].get_basename() if len(files) == 1
                 else f"{len(files)} elementi")
         verb = "Spostamento" if move else "Copia"
+
+        # Se un capo del trasferimento è un remote rclone, lo si affida a
+        # rclone: i byte non passano dal mount FUSE e fra due remote non
+        # transitano nemmeno dal computer.
+        paths = [f.get_path() for f in files]
+        dest_path = dest.get_path()
+        if (rclone.is_available() and dest_path and all(paths)
+                and rclone.involves_remote(paths + [dest_path])):
+            self._run_job(
+                f"{verb} di {what} (rclone)",
+                lambda cancellable, on_progress, on_done: rclone.transfer(
+                    paths, dest_path, move=move, on_done=on_done,
+                    cancellable=cancellable, on_progress=on_progress),
+                "Spostato" if move else "Copiato")
+            return
+
         self._run_job(
             f"{verb} di {what}",
             lambda cancellable, on_progress, on_done: fileops.transfer(

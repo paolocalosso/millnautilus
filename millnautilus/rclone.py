@@ -7,6 +7,7 @@ le operazioni su file funzionano senza codice dedicato.
 Tutto ciò che tocca il processo rclone gira in un thread: elencare i remote
 richiede di avviare un processo, e montare può richiedere qualche secondo.
 """
+import json
 import os
 import re
 import shutil
@@ -193,6 +194,113 @@ def unmount(remote: str, on_done=None):
         finish("smontaggio non riuscito")
 
     threading.Thread(target=worker, daemon=True).start()
+
+
+def remote_path(path: str) -> str | None:
+    """Da un percorso dentro un mount al corrispondente "remote:sottopercorso".
+
+    None se il percorso non appartiene a un mount rclone nostro.
+    """
+    try:
+        real = os.path.realpath(path)
+        root = os.path.realpath(MOUNT_ROOT)
+    except OSError:
+        return None
+    if real != root and not real.startswith(root + os.sep):
+        return None
+    rest = real[len(root):].lstrip(os.sep)
+    if not rest:
+        return None
+    remote, _, sub = rest.partition(os.sep)
+    return f"{remote}:{sub}"
+
+
+def involves_remote(paths: list[str]) -> bool:
+    return any(remote_path(p) is not None for p in paths if p)
+
+
+def transfer(sources: list[str], dest_dir: str, move: bool, on_done,
+             cancellable=None, on_progress=None):
+    """Copia o sposta con `rclone`, senza far passare i byte dal mount.
+
+    Si usa quando almeno un capo del trasferimento è un remote: rclone parla
+    direttamente con il servizio, quindi fra due remote i dati non transitano
+    nemmeno dal computer.
+    """
+    def worker():
+        rclone_bin = executable()
+        if rclone_bin is None:
+            GLib.idle_add(on_done, "rclone non è installato")
+            return
+        error = None
+        total = len(sources) or 1
+        for index, src in enumerate(sources):
+            if cancellable is not None and cancellable.is_cancelled():
+                break
+            name = os.path.basename(src.rstrip(os.sep)) or src
+            source_spec = remote_path(src) or src
+            dest_spec = remote_path(dest_dir) or dest_dir
+            # rclone copia il *contenuto* di una cartella: per conservarla
+            # come cartella la destinazione deve includerne il nome
+            if os.path.isdir(src):
+                dest_spec = f"{dest_spec.rstrip('/')}/{name}"
+            argv = [rclone_bin, "move" if move else "copy",
+                    source_spec, dest_spec,
+                    "--use-json-log", "--stats", "500ms",
+                    # senza questo le statistiche sono a livello INFO e non
+                    # verrebbero stampate
+                    "--stats-log-level", "NOTICE"]
+            error = _run_transfer(argv, index, total, name,
+                                  cancellable, on_progress)
+            if error:
+                break
+        GLib.idle_add(on_done, error)
+
+    threading.Thread(target=worker, daemon=True).start()
+
+
+def _run_transfer(argv, index, total, name, cancellable, on_progress):
+    """Esegue un comando rclone seguendone l'avanzamento. None se è andata."""
+    try:
+        process = subprocess.Popen(argv, stdout=subprocess.DEVNULL,
+                                   stderr=subprocess.PIPE)
+    except OSError as err:
+        return str(err)
+
+    last_message = ""
+    killed = False
+    for raw in process.stderr:
+        if cancellable is not None and cancellable.is_cancelled():
+            process.terminate()
+            killed = True
+            break
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        stats = entry.get("stats")
+        if not stats:
+            if entry.get("level") in ("error", "critical"):
+                last_message = entry.get("msg", "") or last_message
+            continue
+        if on_progress is None:
+            continue
+        done = stats.get("bytes", 0)
+        expected = stats.get("totalBytes", 0)
+        share = (done / expected) if expected else 0.0
+        GLib.idle_add(on_progress, (index + min(1.0, share)) / total, name,
+                      {"done": done, "total": expected,
+                       "speed": stats.get("speed"), "eta": stats.get("eta")})
+    process.stderr.close()
+    process.wait()
+    if killed or process.returncode == 0:
+        return None
+    return _shorten(last_message) or f"rclone: errore {process.returncode}"
+
+
+def _shorten(message: str) -> str:
+    message = re.sub(r";\s*headers:.*$", "", message.strip())
+    return message[:160]
 
 
 def mounted_remotes() -> list[str]:

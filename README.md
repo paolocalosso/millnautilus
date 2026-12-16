@@ -128,6 +128,14 @@ compressione e proprietà funzionano come sul disco locale. Dal menu contestuale
 si può montare, smontare o rileggere l'elenco dei remote; all'uscita dall'app i
 mount vengono chiusi.
 
+Quando un capo di una copia o di uno spostamento è un remote, il trasferimento
+viene affidato a `rclone copy`/`rclone move` invece che al mount: i byte non
+passano dal FUSE e fra due remote non transitano nemmeno dal computer.
+L'avanzamento (byte, velocità, tempo residuo) arriva dal log JSON di rclone e
+l'operazione è annullabile come le altre. In questo caso non viene chiesto cosa
+fare sui nomi già esistenti: valgono le regole di rclone, che salta i file
+identici e sovrascrive quelli diversi.
+
 Richiede `rclone` nel PATH e FUSE (`fusermount3` o `fusermount`). Se rclone non
 è installato la sezione non compare.
 
