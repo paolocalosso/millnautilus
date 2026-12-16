@@ -29,6 +29,14 @@ FM1_XML = """
 </node>
 """
 
+def _is_directory(gfile: Gio.File) -> bool:
+    try:
+        return gfile.query_file_type(
+            Gio.FileQueryInfoFlags.NONE, None) == Gio.FileType.DIRECTORY
+    except GLib.Error:
+        return False
+
+
 FM1_NAME = "org.freedesktop.FileManager1"
 FM1_PATH = "/org/freedesktop/FileManager1"
 
@@ -83,6 +91,7 @@ class FileManager1:
             args = params.unpack()
             uris = list(args[0]) if args else []
             startup_id = args[1] if len(args) > 1 else ""
+            print(f"FileManager1.{method}: {uris}", file=sys.stderr)
             if method == "ShowFolders":
                 self._show(uris, startup_id, reveal=False, info=False)
             elif method == "ShowItems":
@@ -110,7 +119,10 @@ class FileManager1:
             if win is None:
                 return False
             gfile = Gio.File.new_for_uri(uris[0])
-            if reveal:
+            # Si decide in base a cosa è l'URI, non al metodo chiamato: certe
+            # applicazioni usano ShowFolders passando però il file, e in quel
+            # caso ci si aspetta comunque di vederlo selezionato.
+            if reveal or not _is_directory(gfile):
                 win.reveal(gfile, info=info)
             else:
                 win.navigate_to(gfile)

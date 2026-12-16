@@ -67,8 +67,20 @@ class MillnautilusApp(Adw.Application):
     def do_open(self, files, n_files, hint):
         self.do_activate()
         win = self.props.active_window
-        if files and win:
-            win.navigate_to(files[0])
+        if not files or win is None:
+            return
+        gfile = files[0]
+        # un file passato come argomento si mostra selezionato nella sua
+        # cartella, non si tenta di "entrarci"
+        try:
+            is_dir = gfile.query_file_type(
+                Gio.FileQueryInfoFlags.NONE, None) == Gio.FileType.DIRECTORY
+        except GLib.Error:
+            is_dir = True
+        if is_dir:
+            win.navigate_to(gfile)
+        else:
+            win.reveal(gfile)
 
     def do_command_line(self, command_line):
         options = command_line.get_options_dict()
