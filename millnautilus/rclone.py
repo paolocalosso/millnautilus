@@ -8,8 +8,10 @@ Tutto ciò che tocca il processo rclone gira in un thread: elencare i remote
 richiede di avviare un processo, e montare può richiedere qualche secondo.
 """
 import os
+import re
 import shutil
 import subprocess
+import sys
 import threading
 
 from gi.repository import GLib
@@ -29,6 +31,30 @@ MOUNT_OPTIONS = [
 # tempo massimo di attesa per i comandi rclone, in secondi
 LIST_TIMEOUT = 10
 MOUNT_TIMEOUT = 30
+
+
+def _clean_error(raw: bytes) -> str:
+    """Estrae un messaggio leggibile dall'output di errore di rclone.
+
+    rclone scrive righe tipo
+    "2026/12/16 16:53:37 CRITICAL: Failed to create file system for ...":
+    si toglie data e livello, e si tiene solo la parte utile — l'errore
+    completo resta su stderr per chi avvia da terminale.
+    """
+    text = raw.decode(errors="replace").strip()
+    if not text:
+        return ""
+    print(text, file=sys.stderr)
+    line = text.splitlines()[-1]
+    # data e ora iniziali
+    line = re.sub(r"^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}\s*", "", line)
+    # livello di log
+    line = re.sub(r"^(CRITICAL|ERROR|NOTICE|Failed to \w+):\s*", "", line)
+    # dettagli HTTP in coda, illeggibili in un avviso
+    line = re.sub(r";\s*headers:.*$", "", line)
+    if "401" in line or "Unauthorized" in line:
+        return "credenziali rifiutate (401): riconfigura il remote in rclone"
+    return line[:160]
 
 
 def executable() -> str | None:
@@ -75,8 +101,8 @@ def list_remotes(on_done):
             GLib.idle_add(on_done, [], str(err))
             return
         if result.returncode != 0:
-            message = result.stderr.decode(errors="replace").strip()
-            GLib.idle_add(on_done, [], message or "rclone listremotes fallito")
+            GLib.idle_add(on_done, [],
+                          _clean_error(result.stderr) or "listremotes fallito")
             return
         remotes = [line.strip().rstrip(":")
                    for line in result.stdout.decode(errors="replace")
@@ -113,10 +139,8 @@ def mount(remote: str, on_done):
             GLib.idle_add(on_done, None, str(err))
             return
         if result.returncode != 0:
-            message = result.stderr.decode(errors="replace").strip()
             GLib.idle_add(on_done, None,
-                          message.splitlines()[-1] if message
-                          else "montaggio fallito")
+                          _clean_error(result.stderr) or "montaggio fallito")
             return
         # con --daemon il comando esce prima che il mount sia pronto
         GLib.idle_add(_wait_for_mount, remote, path, on_done, 0)
