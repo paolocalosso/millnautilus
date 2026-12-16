@@ -18,7 +18,8 @@ def _xdg(directory) -> str | None:
 
 
 # sezioni che si possono chiudere, e dove si ricorda il loro stato
-COLLAPSIBLE_SECTIONS = ("Dispositivi", "Rclone", "Preferiti")
+COLLAPSIBLE_SECTIONS = ("Dispositivi", "Rete", "Rclone", "Preferiti",
+                        "Etichette")
 SECTIONS_FILE = os.path.join(GLib.get_user_config_dir(),
                              "millnautilus", "sidebar.json")
 
@@ -285,13 +286,14 @@ class Sidebar(Gtk.Box):
                 self.listbox.append(row)
                 # solo i volumi montati hanno uno spazio da misurare
                 row.show_usage()
-        for row in network_rows:
-            row.section = "Rete"
-            if row.action is None:
-                self._attach_menu(row)
-            self.listbox.append(row)
-            # "Connetti al server…" non ha un gfile: show_usage non fa nulla
-            row.show_usage()
+        if self._begin_section("Rete", len(network_rows)):
+            for row in network_rows:
+                row.section = "Rete"
+                if row.action is None:
+                    self._attach_menu(row)
+                self.listbox.append(row)
+                # "Connetti al server…" non ha gfile: show_usage non fa nulla
+                row.show_usage()
 
         self._add_rclone_rows()
 
@@ -312,6 +314,8 @@ class Sidebar(Gtk.Box):
     def _add_tag_rows(self):
         """Etichette colore: ognuna apre la vista con i suoi elementi."""
         self._tag_rows = {}
+        if not self._begin_section("Etichette", len(tags.TAGS)):
+            return
         for tag_id, label, _color in tags.TAGS:
             row = SidebarRow("", label, tags.location(tag_id), tag=tag_id)
             row.section = "Etichette"
