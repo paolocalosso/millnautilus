@@ -1,4 +1,5 @@
 """Sidebar: posizioni, dispositivi, rete/SFTP, preferiti."""
+import json
 import os
 
 import gi
@@ -13,6 +14,53 @@ from . import clipboard, placestore, places, tags  # noqa: E402
 
 def _xdg(directory) -> str | None:
     return GLib.get_user_special_dir(directory)
+
+
+# sezioni che si possono chiudere, e dove si ricorda il loro stato
+COLLAPSIBLE_SECTIONS = ("Dispositivi", "Rete", "Preferiti",
+                        "Etichette")
+SECTIONS_FILE = os.path.join(GLib.get_user_config_dir(),
+                             "millnautilus", "sidebar.json")
+
+
+def _load_collapsed() -> set[str]:
+    try:
+        with open(SECTIONS_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return set()
+    return set(data) if isinstance(data, list) else set()
+
+
+def _save_collapsed(sections: set[str]):
+    try:
+        os.makedirs(os.path.dirname(SECTIONS_FILE), exist_ok=True)
+        with open(SECTIONS_FILE, "w", encoding="utf-8") as fh:
+            json.dump(sorted(sections), fh)
+    except OSError:
+        pass
+
+
+class SectionHeaderRow(Gtk.ListBoxRow):
+    """Intestazione di sezione che si può aprire e chiudere.
+
+    È una riga vera e non un header della ListBox: quello è agganciato alla
+    prima riga della sezione e sparirebbe insieme alle righe nascoste.
+    """
+
+    def __init__(self, title: str, collapsed: bool):
+        super().__init__(selectable=False, activatable=True)
+        self.title = title
+        self.section = None  # non partecipa al raggruppamento
+        box = Gtk.Box(spacing=6, margin_start=12, margin_end=10,
+                      margin_top=10, margin_bottom=4)
+        label = Gtk.Label(label=title, xalign=0, hexpand=True,
+                          css_classes=["dim-label", "caption-heading"])
+        box.append(label)
+        box.append(Gtk.Image.new_from_icon_name(
+            "pan-end-symbolic" if collapsed else "pan-down-symbolic"))
+        box.get_last_child().add_css_class("dim-label")
+        self.set_child(box)
 
 
 class SidebarRow(Gtk.ListBoxRow):
@@ -111,6 +159,8 @@ class Sidebar(Gtk.Box):
         self._watch_bookmarks()
 
         self._context_row: SidebarRow | None = None
+        # sezioni attualmente chiuse (ricordate tra gli avvii)
+        self._collapsed = _load_collapsed()
         self._setup_actions()
         self.refresh()
 
@@ -221,38 +271,70 @@ class Sidebar(Gtk.Box):
                                  action="connect-server")
         network_rows.append(connect_row)
 
-        for row in device_rows:
-            row.section = "Dispositivi"
-            if row.action is None:
-                self._attach_menu(row)
-            self.listbox.append(row)
-            # solo i volumi montati hanno uno spazio da misurare
-            row.show_usage()
-        for row in network_rows:
-            row.section = "Rete"
-            if row.action is None:
-                self._attach_menu(row)
-            self.listbox.append(row)
-            # "Connetti al server…" non ha un gfile: show_usage non fa nulla
-            row.show_usage()
+        if self._begin_section("Dispositivi", len(device_rows)):
+            for row in device_rows:
+                row.section = "Dispositivi"
+                if row.action is None:
+                    self._attach_menu(row)
+                self.listbox.append(row)
+                # solo i volumi montati hanno uno spazio da misurare
+                row.show_usage()
+        if self._begin_section("Rete", len(network_rows)):
+            for row in network_rows:
+                row.section = "Rete"
+                if row.action is None:
+                    self._attach_menu(row)
+                self.listbox.append(row)
+                # "Connetti al server…" non ha gfile: show_usage non fa nulla
+                row.show_usage()
 
         # Preferiti (riordinabili via drag & drop)
-        for uri, label in self._read_bookmarks():
-            row = SidebarRow("starred-symbolic", label,
-                             Gio.File.new_for_uri(uri))
-            row.section = "Preferiti"
-            self._attach_menu(row)
-            self._make_reorderable(row, uri, self.reorder_bookmark, "bookmark")
-            self.listbox.append(row)
+        bookmarks = self._read_bookmarks()
+        if self._begin_section("Preferiti", len(bookmarks)):
+            for uri, label in bookmarks:
+                row = SidebarRow("starred-symbolic", label,
+                                 Gio.File.new_for_uri(uri))
+                row.section = "Preferiti"
+                self._attach_menu(row)
+                self._make_reorderable(row, uri, self.reorder_bookmark,
+                                       "bookmark")
+                self.listbox.append(row)
 
-        # Etichette colore: ognuna apre la vista con i suoi elementi
+        self._add_tag_rows()
+
+    def _add_tag_rows(self):
+        """Etichette colore: ognuna apre la vista con i suoi elementi."""
         self._tag_rows = {}
+        if not self._begin_section("Etichette", len(tags.TAGS)):
+            return
         for tag_id, label, _color in tags.TAGS:
             row = SidebarRow("", label, tags.location(tag_id), tag=tag_id)
             row.section = "Etichette"
             self._tag_rows[tag_id] = row
             self.listbox.append(row)
         self.update_tag_counts()
+
+    # ------------------------------------------------- sezioni richiudibili
+    def _begin_section(self, title: str, count: int) -> bool:
+        """Apre una sezione richiudibile. False se non va popolata.
+
+        L'intestazione viene aggiunta come riga: l'header della ListBox è
+        agganciato alla prima riga della sezione e sparirebbe insieme a lei.
+        Una sezione senza righe non mostra nemmeno l'intestazione.
+        """
+        if count <= 0:
+            return False
+        collapsed = title in self._collapsed
+        self.listbox.append(SectionHeaderRow(title, collapsed))
+        return not collapsed
+
+    def _toggle_section(self, title: str):
+        if title in self._collapsed:
+            self._collapsed.discard(title)
+        else:
+            self._collapsed.add(title)
+        _save_collapsed(self._collapsed)
+        self.refresh()
 
     def update_tag_counts(self):
         counts = tags.counts()
@@ -519,6 +601,9 @@ class Sidebar(Gtk.Box):
     def _header_func(self, row, before):
         section = getattr(row, "section", None)
         before_section = getattr(before, "section", None) if before else None
+        if section in COLLAPSIBLE_SECTIONS:
+            row.set_header(None)  # l'intestazione è già una riga a sé
+            return
         if section and section != before_section:
             label = Gtk.Label(label=section, xalign=0,
                               margin_start=12, margin_top=10, margin_bottom=4)
@@ -556,8 +641,10 @@ class Sidebar(Gtk.Box):
         placestore.remove(placestore.BOOKMARKS, gfile.get_uri())
 
     # ------------------------------------------------------------ interazione
-    def _on_row_activated(self, listbox, row: SidebarRow):
-        if row.action == "connect-server":
+    def _on_row_activated(self, listbox, row):
+        if isinstance(row, SectionHeaderRow):
+            self._toggle_section(row.title)
+        elif row.action == "connect-server":
             self._connect_server_dialog()
         elif row.action == "show-computer":
             win = self.get_root()
