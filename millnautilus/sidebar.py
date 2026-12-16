@@ -1,5 +1,6 @@
 """Sidebar: posizioni, dispositivi, rete/SFTP, preferiti."""
 import os
+import sys
 
 import gi
 
@@ -8,7 +9,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gdk, Gio, GLib, GObject, Gtk, Pango  # noqa: E402
 
-from . import clipboard, placestore, places, tags  # noqa: E402
+from . import clipboard, placestore, places, rclone, tags  # noqa: E402
 
 
 def _xdg(directory) -> str | None:
@@ -111,6 +112,9 @@ class Sidebar(Gtk.Box):
         self._watch_bookmarks()
 
         self._context_row: SidebarRow | None = None
+        # elenco dei remote rclone: None finché non è stato letto
+        self._rclone_remotes: list[str] | None = None
+        self._rclone_loading = False
         self._setup_actions()
         self.refresh()
 
@@ -124,6 +128,9 @@ class Sidebar(Gtk.Box):
             ("pin", self._ctx_pin),
             ("unpin", self._ctx_unpin),
             ("unmount", self._ctx_unmount),
+            ("rclone-mount", self._ctx_rclone_mount),
+            ("rclone-unmount", self._ctx_rclone_unmount),
+            ("rclone-refresh", self._ctx_rclone_refresh),
             ("eject", self._ctx_eject),
             ("safe-remove", self._ctx_safe_remove),
             ("copy-path", self._ctx_copy_path),
@@ -235,6 +242,8 @@ class Sidebar(Gtk.Box):
             self.listbox.append(row)
             # "Connetti al server…" non ha un gfile: show_usage non fa nulla
             row.show_usage()
+
+        self._add_rclone_rows()
 
         # Preferiti (riordinabili via drag & drop)
         for uri, label in self._read_bookmarks():
@@ -363,6 +372,16 @@ class Sidebar(Gtk.Box):
                 section2.append("Fissa alle Posizioni", "sidebar.pin")
         menu.append_section(None, section2)
 
+        remote = getattr(row, "rclone_remote", None)
+        if remote:
+            rclone_section = Gio.Menu()
+            if rclone.is_mounted(remote):
+                rclone_section.append("Smonta", "sidebar.rclone-unmount")
+            else:
+                rclone_section.append("Monta", "sidebar.rclone-mount")
+            rclone_section.append("Aggiorna elenco", "sidebar.rclone-refresh")
+            menu.append_section(None, rclone_section)
+
         # smontaggio, espulsione e rimozione sicura (come in Nautilus):
         # "Smonta" libera il filesystem, "Espelli" riguarda i supporti
         # estraibili, "Rimozione sicura" spegne l'unità prima di staccarla
@@ -450,6 +469,87 @@ class Sidebar(Gtk.Box):
 
         mount.unmount_with_operation(Gio.MountUnmountFlags.NONE, op,
                                      None, on_unmounted)
+
+    # ------------------------------------------------------------ rclone
+    def _add_rclone_rows(self):
+        """Sezione con i remote rclone: montati e non.
+
+        L'elenco viene chiesto a rclone una sola volta e poi riusato: ogni
+        refresh della sidebar (operazioni su file, volumi collegati…) altrimenti
+        avvierebbe un processo.
+        """
+        if not rclone.is_available():
+            return
+        if self._rclone_remotes is None:
+            if not self._rclone_loading:
+                self._rclone_loading = True
+                rclone.list_remotes(self._on_rclone_listed)
+            return
+        for remote in self._rclone_remotes:
+            mounted = rclone.is_mounted(remote)
+            gfile = (Gio.File.new_for_path(rclone.mount_point(remote))
+                     if mounted else None)
+            row = SidebarRow(
+                "folder-remote-symbolic" if mounted
+                else "network-server-symbolic",
+                remote, gfile, action=None if mounted else f"rclone:{remote}")
+            row.section = "Rclone"
+            row.rclone_remote = remote
+            self._attach_menu(row)
+            self.listbox.append(row)
+            if mounted:
+                row.show_usage()
+
+    def _on_rclone_listed(self, remotes, error):
+        self._rclone_loading = False
+        self._rclone_remotes = remotes
+        if error:
+            print(f"rclone: {error}", file=sys.stderr)
+        if remotes:
+            self.refresh()
+        return False
+
+    def _open_rclone(self, remote: str):
+        """Monta il remote (se serve) e ci naviga dentro."""
+        if rclone.is_mounted(remote):
+            self.emit("location-selected",
+                      Gio.File.new_for_path(rclone.mount_point(remote)))
+            return
+        self._toast(f"Montaggio di «{remote}»…")
+
+        def done(path, error):
+            if error:
+                self._toast(f"Montaggio fallito: {error}")
+            else:
+                self.emit("location-selected", Gio.File.new_for_path(path))
+            self.refresh()
+            return False
+
+        rclone.mount(remote, done)
+
+    def _ctx_rclone_mount(self, *_):
+        row = self._context_row
+        if row is not None and getattr(row, "rclone_remote", None):
+            self._open_rclone(row.rclone_remote)
+
+    def _ctx_rclone_unmount(self, *_):
+        row = self._context_row
+        remote = getattr(row, "rclone_remote", None) if row else None
+        if not remote:
+            return
+
+        def done(error):
+            self._toast(f"Smontaggio fallito: {error}" if error
+                        else f"Smontato: {remote}")
+            self.refresh()
+            return False
+
+        rclone.unmount(remote, done)
+
+    def _ctx_rclone_refresh(self, *_):
+        """Rilegge l'elenco dei remote da rclone."""
+        self._rclone_remotes = None
+        self.refresh()
 
     # ------------------------------------------- espulsione e rimozione
     @staticmethod
@@ -557,7 +657,9 @@ class Sidebar(Gtk.Box):
 
     # ------------------------------------------------------------ interazione
     def _on_row_activated(self, listbox, row: SidebarRow):
-        if row.action == "connect-server":
+        if row.action is not None and row.action.startswith("rclone:"):
+            self._open_rclone(row.action.split(":", 1)[1])
+        elif row.action == "connect-server":
             self._connect_server_dialog()
         elif row.action == "show-computer":
             win = self.get_root()

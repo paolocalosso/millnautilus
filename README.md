@@ -119,6 +119,18 @@ cp org.freedesktop.FileManager1.service ~/.local/share/dbus-1/services/
 Nota: se Nautilus è in esecuzione, il nome D-Bus resta suo finché non viene
 chiuso (`nautilus -q`); Millnautilus lo acquisisce al primo avvio successivo.
 
+## Rclone
+
+I remote configurati in rclone compaiono nella sidebar sotto **Rclone**. Al
+click vengono montati con `rclone mount` in una cartella temporanea e da quel
+momento si navigano come cartelle normali: anteprima, miniature, copia/incolla,
+compressione e proprietà funzionano come sul disco locale. Dal menu contestuale
+si può montare, smontare o rileggere l'elenco dei remote; all'uscita dall'app i
+mount vengono chiusi.
+
+Richiede `rclone` nel PATH e FUSE (`fusermount3` o `fusermount`). Se rclone non
+è installato la sezione non compare.
+
 ## Note
 
 - L'anteprima PDF/documenti usa le thumbnail generate dal sistema (`thumbnail::path`); se non esiste ancora una thumbnail viene mostrata l'icona del tipo file
@@ -137,6 +149,7 @@ millnautilus/
   column.py              MillerColumn (singola colonna, DnD, menu contestuale)
   sidebar.py             sidebar (posizioni, volumi, SFTP, preferiti)
   placestore.py          preferiti e posizioni fissate, in forma portabile
+  rclone.py              remote rclone: elenco e mount on demand
   preview.py             pannello anteprima/informazioni
   fileops.py             operazioni file async via Gio
   models.py              FileItem (Gio.File + Gio.FileInfo)

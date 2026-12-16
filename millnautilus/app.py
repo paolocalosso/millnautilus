@@ -6,7 +6,7 @@ gi.require_version("Adw", "1")
 
 from gi.repository import Adw, Gio, GLib, Gtk  # noqa: E402
 
-from . import tags  # noqa: E402
+from . import rclone, tags  # noqa: E402
 from .fm1 import FileManager1  # noqa: E402
 from .window import MainWindow  # noqa: E402
 
@@ -33,6 +33,9 @@ class MillnautilusApp(Adw.Application):
 
     def do_shutdown(self):
         self._fm1.unown()
+        # i mount rclone sono nostri e stanno in una cartella temporanea:
+        # lasciarli attivi dopo l'uscita lascerebbe punti di mount orfani
+        rclone.unmount_all()
         Adw.Application.do_shutdown(self)
 
     def _add_actions(self):
