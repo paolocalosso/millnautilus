@@ -14,6 +14,16 @@ caricano da lì; senza le estensioni il menù resta quello di sempre.
 Il CSS è uno per display (condiviso dalle finestre): ogni finestra porta la
 classe "mn-mon-<n>" del suo monitor (n = posizione nell'elenco dei monitor
 di GDK) e il CSS ha una regola di colore per monitor.
+
+Su Wayland però GTK sa del monitor solo dagli enter/leave della superficie,
+che comprende anche l'ombra della finestra: vicino al bordo di un monitor
+(o con tre monitor affiancati) la superficie "entra" anche in quello accanto
+e l'ultimo entrato può essere quello sbagliato. Per questo, mentre la
+finestra è attiva vale il colore che Hypr Paper calcola dalla Shell per la
+finestra a fuoco ("focus-color"): la Shell sa davvero su che monitor sta.
+La finestra porta allora la classe "mn-rgb-<r>-<g>-<b>" al posto di
+"mn-mon-<n>", e lo tiene anche quando perde il fuoco, finché GTK non segnala
+un nuovo cambio di monitor.
 """
 import json
 import os
@@ -26,6 +36,10 @@ MOTION_KEYS = ("open-style", "open-duration", "open-bezier", "popin-percent",
                "slidefade-percent")
 
 CLASS_PREFIX = "mn-mon-"
+RGB_PREFIX = "mn-rgb-"
+# attesa prima di leggere focus-color: la Shell lo aggiorna appena cambia il
+# fuoco, GTK sa di essere (o non essere più) attiva un attimo dopo o prima
+FOCUS_SETTLE_MS = 250
 BORDER_WIDTH = 2       # px
 BORDER_ALPHA = 0.9
 SLIDE_PX = 24          # distanza dello "slide", in px
@@ -74,6 +88,19 @@ def _color_for(colors, monitor, monitors):
     return None
 
 
+def _rgb(value):
+    if isinstance(value, list) and len(value) >= 3:
+        try:
+            return tuple(int(max(0, min(255, v))) for v in value[:3])
+        except (TypeError, ValueError):
+            return None
+    return None
+
+
+def _rgb_class(rgb):
+    return f"{RGB_PREFIX}{rgb[0]}-{rgb[1]}-{rgb[2]}"
+
+
 def _bezier(text):
     try:
         p = [float(x) for x in text.split(",")]
@@ -102,6 +129,8 @@ class HyprTheme:
         if self.paper:
             self.paper.connect("changed::monitor-colors",
                                lambda *_: self._reload())
+            self.paper.connect("changed::focus-color",
+                               lambda *_: self._focus_changed())
         if self.motion:
             for key in MOTION_KEYS:
                 self.motion.connect(f"changed::{key}",
@@ -129,19 +158,36 @@ class HyprTheme:
             return ""
         monitors = _monitors(self.display)
         out = []
+
+        def rules(cls, rgb):
+            out.append(
+                f".{cls} popover.menu > contents "
+                f"{{ border: {BORDER_WIDTH}px solid "
+                f"rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {BORDER_ALPHA}); }}")
+            # barre di occupazione dei dispositivi (sidebar e Computer)
+            out.append(
+                f".{cls} .usage-bar progress "
+                f"{{ background-color: rgb({rgb[0]}, {rgb[1]}, {rgb[2]}); "
+                f"background-image: none; }}")
+
         for i, mon in enumerate(monitors):
             rgb = _color_for(self.colors, mon, monitors)
             if rgb:
-                out.append(
-                    f".{CLASS_PREFIX}{i} popover.menu > contents "
-                    f"{{ border: {BORDER_WIDTH}px solid "
-                    f"rgba({rgb[0]}, {rgb[1]}, {rgb[2]}, {BORDER_ALPHA}); }}")
-                # barre di occupazione dei dispositivi nella sidebar
-                out.append(
-                    f".{CLASS_PREFIX}{i} .usage-bar progress "
-                    f"{{ background-color: rgb({rgb[0]}, {rgb[1]}, {rgb[2]}); "
-                    f"background-image: none; }}")
+                rules(f"{CLASS_PREFIX}{i}", rgb)
+        # un colore per ogni sfondo, più quello a fuoco (vedi _apply_focus)
+        rgbs = {_rgb(v) for v in self.colors.values()}
+        rgbs.add(_rgb(self._focus_rgb()))
+        for rgb in sorted(r for r in rgbs if r):
+            rules(_rgb_class(rgb), rgb)
         return "\n".join(out) + "\n"
+
+    def _focus_rgb(self):
+        if not self.paper:
+            return None
+        try:
+            return json.loads(self.paper.get_string("focus-color") or "null")
+        except (ValueError, GLib.Error):
+            return None
 
     def _animation_css(self):
         if not self.motion:
@@ -172,7 +218,10 @@ class HyprTheme:
     # ------------------------------------------------------- finestre
     def attach(self, window):
         self.windows.add(window)
-        window.connect("destroy", lambda w: self.windows.discard(w))
+        window._mn_focus_timer = 0
+        window.connect("destroy", lambda w: self._forget(w))
+        window.connect("notify::is-active",
+                       lambda w, _p: self._schedule_focus(w))
         window.connect("realize", lambda w: self._watch_surface(w))
         if window.get_realized():
             self._watch_surface(window)
@@ -207,6 +256,54 @@ class HyprTheme:
             window._mn_monitors.append(mon)
             self._set_monitor(window, mon)
 
+    # ------------------------------------------- monitor dalla Shell
+    def _forget(self, window):
+        self.windows.discard(window)
+        if window._mn_focus_timer:
+            GLib.source_remove(window._mn_focus_timer)
+            window._mn_focus_timer = 0
+
+    def _focus_changed(self):
+        # la regola del nuovo colore prima (di solito c'è già: è il colore di
+        # uno sfondo), poi le finestre attive
+        rgb = _rgb(self._focus_rgb())
+        if rgb and rgb not in {_rgb(v) for v in self.colors.values()}:
+            self._reload()
+        for window in list(self.windows):
+            self._schedule_focus(window)
+
+    def _schedule_focus(self, window):
+        if not window.is_active():
+            return
+        if window._mn_focus_timer:
+            GLib.source_remove(window._mn_focus_timer)
+
+        def check():
+            window._mn_focus_timer = 0
+            self._apply_focus(window)
+            return GLib.SOURCE_REMOVE
+
+        window._mn_focus_timer = GLib.timeout_add(FOCUS_SETTLE_MS, check)
+
+    def _apply_focus(self, window):
+        """Ancora attiva dopo l'attesa: il colore a fuoco è il suo."""
+        if window not in self.windows or not window.is_active():
+            return
+        rgb = _rgb(self._focus_rgb())
+        if not rgb:
+            return
+        if DEBUG:
+            print(f"millnautilus/hyprtheme: a fuoco -> {rgb}")
+        self._set_classes(window, _rgb_class(rgb))
+
+    def _set_classes(self, window, wanted):
+        for name in window.get_css_classes():
+            if (name.startswith(CLASS_PREFIX) or name.startswith(RGB_PREFIX)) \
+                    and name != wanted:
+                window.remove_css_class(name)
+        if not window.has_css_class(wanted):
+            window.add_css_class(wanted)
+
     def _set_monitor(self, window, monitor):
         monitors = _monitors(self.display)
         try:
@@ -218,10 +315,12 @@ class HyprTheme:
             print(f"millnautilus/hyprtheme: monitor {index} "
                   f"{g.width}x{g.height}@{g.x},{g.y} -> "
                   f"{_color_for(self.colors, monitor, monitors)}")
-        for name in window.get_css_classes():
-            if name.startswith(CLASS_PREFIX):
-                window.remove_css_class(name)
-        window.add_css_class(f"{CLASS_PREFIX}{index}")
+        # GTK può sbagliare monitor (vedi in cima): attiva, decide la Shell
+        # (niente cambio intanto, che farebbe lampeggiare il colore)
+        if window.is_active() and _rgb(self._focus_rgb()):
+            self._schedule_focus(window)
+        else:
+            self._set_classes(window, f"{CLASS_PREFIX}{index}")
 
     def _monitors_changed(self):
         self._reload()
