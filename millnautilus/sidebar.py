@@ -49,17 +49,21 @@ class SectionHeaderRow(Gtk.ListBoxRow):
     """
 
     def __init__(self, title: str, collapsed: bool):
-        super().__init__(selectable=False, activatable=True)
+        # lo stacco dalla sezione sopra è margine della riga, fuori dallo
+        # sfondo dell'hover: dentro, il testo resta centrato in verticale
+        super().__init__(selectable=False, activatable=True, margin_top=6)
         self.title = title
         self.section = None  # non partecipa al raggruppamento
         box = Gtk.Box(spacing=6, margin_start=12, margin_end=10,
-                      margin_top=10, margin_bottom=4)
+                      margin_top=4, margin_bottom=4)
         label = Gtk.Label(label=title, xalign=0, hexpand=True,
+                          valign=Gtk.Align.CENTER,
                           css_classes=["dim-label", "caption-heading"])
         box.append(label)
         box.append(Gtk.Image.new_from_icon_name(
             "pan-end-symbolic" if collapsed else "pan-down-symbolic"))
         box.get_last_child().add_css_class("dim-label")
+        box.get_last_child().set_valign(Gtk.Align.CENTER)
         self.set_child(box)
 
 
